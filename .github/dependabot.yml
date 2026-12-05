@@ -5,7 +5,14 @@ updates:
     schedule:
       interval: weekly
 
+  # Minor and patch updates arrive as one weekly PR. Every npm update rewrites
+  # npm-shrinkwrap.json, so separate PRs conflict with each other as soon as one
+  # merges. A major update gets a PR of its own, since it lifts a cap and needs
+  # review on its own terms.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    groups:
+      npm:
+        update-types: [minor, patch]
