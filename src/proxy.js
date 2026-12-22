@@ -1,10 +1,13 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readConfig } from './credentials.js';
+import { ClientCryptoError, ENCRYPT_LIST_TOOLS } from './crypto.js';
+import { lostReply, makeTransport } from './http.js';
+import { callOnce, callWithRetry, createIds, errorResult } from './retry.js';
 
 // Single source of truth for the version (bin/tasqr-mcp.js reads it the same way);
 // a literal here would silently drift on the first version bump.
@@ -27,13 +30,18 @@ export async function runProxy(apiKey) {
   }
 
   const upstream = new Client({ name: 'tasqr-mcp-proxy', version: VERSION });
-  const transport = new StreamableHTTPClientTransport(new URL(mcpUrl()), {
-    requestInit: { headers: { Authorization: `Bearer ${apiKey}` } },
-  });
-
-  await upstream.connect(transport);
-
-  const tools = await listAllTools(upstream);
+  let tools;
+  try {
+    await upstream.connect(makeTransport(apiKey, mcpUrl()));
+    tools = await listAllTools(upstream);
+  } catch (err) {
+    const label = lostReply(err);
+    if (!label) throw err;
+    throw new Error(
+      `could not reach the Tasqr server (${label}). Check your connection and try again.`,
+      { cause: err },
+    );
+  }
 
   const server = buildServer(upstream, tools, crypto);
 
@@ -63,13 +71,41 @@ export async function listAllTools(upstream) {
   return tools;
 }
 
+/** The call is malformed in a way that must not reach the server. */
+export class BadArguments extends Error {}
+
+/**
+ * A copy of the arguments, with an id on every task to be created.
+ *
+ * The id is what makes a create safe to send again: the server recognizes it and
+ * returns the task it already made. An id the caller chose is kept.
+ *
+ * A list sent as a string is refused here rather than upstream, because a client-
+ * encrypted organization's text would leave the machine unencrypted.
+ */
+export function prepareArgs(name, args) {
+  if (!Object.hasOwn(ENCRYPT_LIST_TOOLS, name)) return args;
+  const [listKey] = ENCRYPT_LIST_TOOLS[name];
+  let items = args[listKey];
+  if (!Array.isArray(items)) throw new BadArguments(`'${listKey}' must be a list of objects.`);
+  if (name === 'create_tasks') {
+    items = items.map((item) =>
+      item !== null && typeof item === 'object' && !Array.isArray(item)
+        ? { ...item, task_id: item.task_id || randomUUID() }
+        : item,
+    );
+  }
+  return { ...args, [listKey]: items };
+}
+
 // The local stdio server, advertising what the upstream server advertises. Its
 // `instructions` are relayed, not set here: with tool search on, a client sees
 // only tool names and these instructions at session start, so they decide whether
 // a model goes looking for the tools. Relaying keeps the server the one place that
 // text is written — editing it ships with a server deploy, not a client release.
 // Upstream sending none means we advertise none (the option is left out entirely).
-export function buildServer(upstream, tools, crypto) {
+// `retry` overrides the retry's clock and wait, for tests.
+export function buildServer(upstream, tools, crypto, retry = {}) {
   const instructions = upstream.getInstructions();
   const server = new Server(
     { name: 'tasqr-mcp', version: VERSION },
@@ -78,14 +114,23 @@ export function buildServer(upstream, tools, crypto) {
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    let params = req.params;
-    if (crypto) {
-      params = { ...params, arguments: crypto.encryptArgs(params.name, params.arguments ?? {}) };
+  server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
+    const { name } = req.params;
+    const call = (args, options) =>
+      upstream.callTool({ ...req.params, arguments: args }, undefined, { ...options, signal });
+    try {
+      let args = prepareArgs(name, req.params.arguments ?? {});
+      if (crypto) args = crypto.encryptArgs(name, args);
+      const result = createIds(name, args).length
+        ? await callWithRetry((a, timeout) => call(a, { timeout }), args, { ...retry, signal })
+        : await callOnce(name, () => call(args));
+      return crypto ? crypto.decryptResult(name, result) : result;
+    } catch (err) {
+      if (err instanceof BadArguments || err instanceof ClientCryptoError) {
+        return errorResult(err.message);
+      }
+      throw err;
     }
-    const result = await upstream.callTool(params);
-    if (crypto) return crypto.decryptResult(params.name, result);
-    return result;
   });
 
   return server;
