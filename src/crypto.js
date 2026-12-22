@@ -161,12 +161,28 @@ export class ClientCrypto {
     if (!(toolName in ENCRYPT_LIST_TOOLS)) return args;
     const [listKey, fields] = ENCRYPT_LIST_TOOLS[toolName];
     const items = args[listKey];
-    if (!Array.isArray(items)) return args;
+    // Refused, never passed through: anything this loop cannot read would leave the
+    // machine unencrypted.
+    if (!Array.isArray(items)) {
+      throw new ClientCryptoError(`'${listKey}' must be a list of objects.`);
+    }
     args = { ...args };
     const touched = new Set();
     args[listKey] = items.map((item, i) => {
-      if (item == null || typeof item !== 'object' || Array.isArray(item)) return item;
+      if (item == null || typeof item !== 'object' || Array.isArray(item)) {
+        throw new ClientCryptoError(`${listKey}[${i}] must be an object.`);
+      }
       item = { ...item };
+      // Not in the encrypt list for a create, and the server ignores them.
+      if (toolName === 'create_tasks') {
+        for (const field of ['output', 'note']) {
+          if (item[field] != null) {
+            throw new ClientCryptoError(
+              `${listKey}[${i}]: '${field}' cannot be set on a new task.`,
+            );
+          }
+        }
+      }
       // The server rejects a non-object metadata/output, but it only ever sees our
       // ciphertext marker (always an object), so for a BYOK org the check has to
       // happen here or a string is silently accepted.
