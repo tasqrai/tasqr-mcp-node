@@ -1,7 +1,11 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  McpError,
+} from '@modelcontextprotocol/sdk/types.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readConfig } from './credentials.js';
@@ -34,19 +38,19 @@ export async function runProxy(apiKey) {
     await upstream.connect(makeTransport(apiKey, mcpUrl()));
     tools = await listAllTools(upstream);
   } catch (err) {
-    const status = httpStatus(err);
-    if (status) {
-      const hint = err.code === 401 ? ' Your API key may be invalid or revoked.' : '';
-      throw new Error(`the Tasqr server refused the connection (${status}).${hint}`, {
-        cause: err,
-      });
+    const lost = lostReply(err);
+    if (lost) {
+      throw new Error(
+        `could not reach the Tasqr server (${lost}). Check your connection and try again.`,
+        { cause: err },
+      );
     }
-    const label = lostReply(err);
-    if (!label) throw err;
-    throw new Error(
-      `could not reach the Tasqr server (${label}). Check your connection and try again.`,
-      { cause: err },
-    );
+    const refused = httpStatus(err) ?? (err instanceof McpError ? `error ${err.code}` : null);
+    if (!refused) throw err;
+    const hint = refused === 'HTTP 401' ? ' Your API key may be invalid or revoked.' : '';
+    throw new Error(`the Tasqr server refused the connection (${refused}).${hint}`, {
+      cause: err,
+    });
   }
 
   const server = buildServer(upstream, tools, crypto);

@@ -4,6 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { flakyServer, LOSSY, SECRET_BODY } from './flaky_server.js';
@@ -149,11 +150,66 @@ describe('other traffic', () => {
   });
 });
 
+describe('redirects', () => {
+  const ANSWER = { jsonrpc: '2.0', id: 1, result: {} };
+  const init = {
+    method: 'POST',
+    headers: { authorization: `Bearer ${KEY}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {} }),
+  };
+
+  async function listen(t, handler) {
+    const received = [];
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        received.push({ method: req.method, url: req.url, body });
+        const location = handler(req);
+        if (location) return void res.writeHead(location[0], { location: location[1] }).end();
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(ANSWER));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close(server.closeAllConnections()));
+    return { received, url: `http://127.0.0.1:${server.address().port}` };
+  }
+
+  test('one that repeats the POST on the same origin is followed', async (t) => {
+    const server = await listen(t, (req) => (req.url === '/mcp' ? [307, '/mcp/'] : null));
+    const reply = await resilientFetch(`${server.url}/mcp`, init);
+    assert.deepEqual(await reply.json(), ANSWER);
+    assert.deepEqual(server.received[1], { method: 'POST', url: '/mcp/', body: init.body });
+  });
+
+  for (const status of [307, 308]) {
+    test(`a ${status} to another origin is not followed`, async (t) => {
+      const other = await listen(t, () => null);
+      const server = await listen(t, () => [status, `${other.url}/mcp`]);
+      assert.equal((await resilientFetch(server.url, init)).status, status);
+      assert.deepEqual(other.received, []);
+    });
+  }
+
+  test('one that would turn the POST into a GET is not followed', async (t) => {
+    const server = await listen(t, (req) => (req.url === '/mcp' ? [303, '/elsewhere'] : null));
+    assert.equal((await resilientFetch(`${server.url}/mcp`, init)).status, 303);
+    assert.equal(server.received.length, 1);
+  });
+
+  test('a loop ends', async (t) => {
+    const server = await listen(t, () => [307, '/mcp']);
+    assert.equal((await resilientFetch(`${server.url}/mcp`, init)).status, 307);
+    assert.ok(server.received.length < 10);
+  });
+});
+
 describe('startup', () => {
   const bin = fileURLToPath(new URL('../bin/tasqr-mcp.js', import.meta.url));
   const LOST =
     /^tasqr-mcp: could not reach the Tasqr server \([\w ]+\)\. Check your connection and try again\.\n$/;
   const REFUSED = /^tasqr-mcp: the Tasqr server refused the connection \(HTTP 403\)\.\n$/;
+  const RPC_ERROR = /^tasqr-mcp: the Tasqr server refused the connection \(error -?\d+\)\.\n$/;
   const BAD_KEY =
     /^tasqr-mcp: the Tasqr server refused the connection \(HTTP 401\)\. Your API key may be invalid or revoked\.\n$/;
   for (const [mode, message] of [
@@ -161,6 +217,7 @@ describe('startup', () => {
     ['status:503', LOST],
     ['status:403', REFUSED],
     ['status:401', BAD_KEY],
+    ['rpc_error', RPC_ERROR],
   ]) {
     // Through the real entry point, so an unused transport cannot pass.
     test(`a failed initialize (${mode}) prints one plain message`, async (t) => {

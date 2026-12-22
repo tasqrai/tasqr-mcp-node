@@ -251,6 +251,37 @@ describe('retry over a real socket', () => {
     assert.deepEqual(JSON.parse(texts(result)), { tasks });
   });
 
+  for (const structuredContent of [{ x: 'secret' }, undefined]) {
+    // The call ran, so the host needs to know that, not what the SDK thought of the reply.
+    test(`a result the SDK rejects is reported (sent: ${!!structuredContent})`, async (t) => {
+      const outputSchema = { type: 'object', properties: { x: { type: 'integer' } } };
+      const tools = ['create_tasks', 'update_tasks'].map((name) => ({
+        name,
+        inputSchema: { type: 'object' },
+        outputSchema,
+      }));
+      const answer = () => ({ content: [], ...(structuredContent && { structuredContent }) });
+      const server = await flakyServer(t, [], { answer, tools });
+      const host = await proxied(t, server);
+      const created = await create(host, [{ task_id: ID_A }]);
+      assert.equal(created.isError, true);
+      assert.equal(
+        texts(created),
+        'create_tasks failed (McpError). The tasks may have been created. ' +
+          `Check these ids with get_tasks before creating them again: ${ID_A}`,
+      );
+      const updated = await host.callTool({
+        name: 'update_tasks',
+        arguments: { updates: [{ task_id: ID_A }] },
+      });
+      assert.equal(
+        texts(updated),
+        'update_tasks failed (McpError). It may have been applied; check before repeating it.',
+      );
+      assert.equal(server.calls.length, 2);
+    });
+  }
+
   test('two creates at once each get their own reply', async (t) => {
     const server = await flakyServer(t, ['reset']);
     const host = await proxied(t, server);

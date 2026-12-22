@@ -54,7 +54,8 @@ Floors are the versions CI actually tests (`^3.1136.0`, not `^3.0.0`), so nobody
 - **Retry nothing else.** No other tool has ids the server can recognize a repeat by. A create with an item that has no id is not retried either.
 - **Encrypt once, resend the same payload.** Encrypting again gives different bytes, which the server refuses as different content.
 - **A 4xx, a tool error or a cancellation is never retried.**
-- **Errors we write are returned as results with `isError`, not raised**, and hold fixed text, the HTTP status or error class, and task ids: never a response body, URL, header or printed exception. The Python SDK hides the text of a raised one, and the ports behave alike.
+- **Errors we write are returned as results with `isError`, not raised**, and hold fixed text, the HTTP status or error class, and task ids: never a response body, URL, header or printed exception. Only a JSON-RPC error on a first attempt is thrown as it came. The Python SDK hides the text of a raised error, and the ports behave alike.
+- **A refusal (3xx or 4xx) is reported by its status alone.** Only a redirect that repeats the POST on the same origin is followed: `fetch` by itself would send the tasks to any host.
 - **A notification gets 2 s and may fail silently.** The Python SDK would block every later call on one that hangs; here one would hold up startup.
 - **A call given up on has its connection closed.** The SDK leaves it open, which keeps the process alive for minutes. Its `notifications/cancelled` is the signal.
 

@@ -33,7 +33,7 @@ const TOOLS = ['create_tasks', 'update_tasks'].map((name) => ({
 export async function flakyServer(
   t,
   modes = [],
-  { methodModes = {}, commitFirst = true, answer } = {},
+  { methodModes = {}, commitFirst = true, answer, tools = TOOLS } = {},
 ) {
   const flaky = { calls: [], methods: [], created: new Map(), closedCalls: 0 };
   modes = [...modes];
@@ -59,7 +59,7 @@ export async function flakyServer(
         serverInfo: { name: 'flaky', version: '0' },
       };
     }
-    if (msg.method === 'tools/list') return { tools: TOOLS };
+    if (msg.method === 'tools/list') return { tools };
     return answer ? answer(msg.params, flaky.calls.length) : commit(msg.params);
   };
 

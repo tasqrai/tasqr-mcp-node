@@ -20,6 +20,8 @@ const LOST_STATUSES = new Set([500, 502, 503, 504]);
 // Nothing waits for the answer to a notification, so one gets little time and may fail.
 const NOTIFICATION_TIMEOUT_MS = 2000;
 
+const MAX_REDIRECTS = 5;
+
 // A Response with one of these statuses may not be built with a body.
 const NO_BODY = new Set([204, 205, 304]);
 
@@ -133,8 +135,26 @@ export async function resilientFetch(url, init, inFlight = new Map()) {
   return rebuild(response, body);
 }
 
+// Only a redirect that repeats the POST on the same origin (or upgrades it to https) is
+// followed. `fetch` by itself would send the tasks to whatever host it is pointed at.
+function redirectTarget({ status, headers }, url) {
+  const location = headers.get('location');
+  if (![307, 308].includes(status) || !location || !URL.canParse(location, url)) return null;
+  const from = new URL(url);
+  const to = new URL(location, from);
+  const upgraded = from.protocol === 'http:' && to.protocol === 'https:' && !from.port && !to.port;
+  return to.origin === from.origin || (upgraded && to.hostname === from.hostname) ? to : null;
+}
+
 async function fetchAndRead(url, init) {
-  const response = await fetch(url, init);
+  let response = await fetch(url, { ...init, redirect: 'manual' });
+  for (let followed = 0; followed < MAX_REDIRECTS; followed++) {
+    const target = redirectTarget(response, url);
+    if (!target) break;
+    await response.body?.cancel();
+    url = target;
+    response = await fetch(url, { ...init, redirect: 'manual' });
+  }
   const body = response.arrayBuffer();
   // The status alone decides an error, so a refusal cut off partway is still a refusal.
   return [response, await (response.ok ? body : body.catch(() => null))];

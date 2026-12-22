@@ -4,6 +4,7 @@
 // server then recognizes the repeat and returns the tasks it already made. The same
 // payload is resent, never rebuilt, because encrypting again gives different bytes.
 import { setTimeout as delay } from 'node:timers/promises';
+import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { httpStatus, lostReply } from './http.js';
 
 const MAX_RETRIES = 2;
@@ -28,7 +29,13 @@ export function createIds(toolName, args) {
   return ids.every((id) => typeof id === 'string' && id) ? ids : [];
 }
 
-/** One attempt. A lost reply or an HTTP refusal becomes a result; the rest is thrown. */
+// Whether the SDK got a reply and rejected it, so the call was applied. It reports a
+// mismatch with the tool's output schema with the same class as an error from the server.
+function rejectedResult(err) {
+  return !(err instanceof McpError) || /structured content/i.test(err.message);
+}
+
+/** One attempt. Any failure becomes a result, except a JSON-RPC error from the server. */
 export async function callOnce(toolName, send) {
   try {
     return await send();
@@ -42,7 +49,11 @@ export async function callOnce(toolName, send) {
     }
     const status = httpStatus(err);
     if (status) return errorResult(`${toolName} failed (${status}).`);
-    throw err;
+    if (!rejectedResult(err)) throw err;
+    return errorResult(
+      `${toolName} failed (${err?.name ?? 'Error'}). ` +
+        'It may have been applied; check before repeating it.',
+    );
   }
 }
 
@@ -80,8 +91,10 @@ export async function callWithRetry(
         continue;
       }
       const status = httpStatus(err);
-      if (lost) return unconfirmed('failed', status ?? err?.name ?? 'Error', ids);
-      if (status) return errorResult(`create_tasks failed (${status}).`);
+      if (status && !lost) return errorResult(`create_tasks failed (${status}).`);
+      if (lost || rejectedResult(err)) {
+        return unconfirmed('failed', status ?? err?.name ?? 'Error', ids);
+      }
       throw err;
     }
     return lost ? withWarning(result, ids) : result;
