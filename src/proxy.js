@@ -5,7 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readConfig } from './credentials.js';
-import { ClientCryptoError, ENCRYPT_LIST_TOOLS } from './crypto.js';
+import { ClientCrypto, ClientCryptoError, ENCRYPT_LIST_TOOLS } from './crypto.js';
 import { lostReply, makeTransport } from './http.js';
 import { callOnce, callWithRetry, createIds, errorResult } from './retry.js';
 
@@ -25,7 +25,6 @@ export async function runProxy(apiKey) {
   const cfg = readConfig();
   let crypto = null;
   if (cfg.kms_key_id) {
-    const { ClientCrypto } = await import('./crypto.js');
     crypto = await ClientCrypto.init(cfg);
   }
 
