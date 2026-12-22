@@ -3,6 +3,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { flakyServer, LOSSY, SECRET_BODY } from './flaky_server.js';
@@ -47,6 +48,15 @@ describe('a lost reply', () => {
     assert.equal(lostReply(err), 'timeout');
     assert.ok(!(await upstream.callTool(CREATE)).isError);
     assert.ok(server.methods.includes('notifications/cancelled'));
+  });
+
+  test('a call that timed out drops its connection', async (t) => {
+    // Left open, it would keep the process alive for minutes after the host is gone.
+    const server = await flakyServer(t, ['hang']);
+    const upstream = await connect(t, server);
+    await failure(upstream.callTool(CREATE, undefined, { timeout: 50 }));
+    await delay(200);
+    assert.equal(server.closedCalls, 1);
   });
 });
 

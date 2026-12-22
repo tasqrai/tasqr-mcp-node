@@ -34,7 +34,7 @@ export async function flakyServer(
   modes = [],
   { methodModes = {}, commitFirst = true, answer } = {},
 ) {
-  const flaky = { calls: [], methods: [], created: new Map() };
+  const flaky = { calls: [], methods: [], created: new Map(), closedCalls: 0 };
   modes = [...modes];
 
   const commit = (params) => {
@@ -80,6 +80,7 @@ export async function flakyServer(
     };
     if (mode === 'hang') {
       if (isCall && commitFirst) commit(msg.params);
+      if (isCall) res.on('close', () => flaky.closedCalls++);
       return;
     }
     if (msg.id === undefined && mode === 'ok') return void res.writeHead(202).end();

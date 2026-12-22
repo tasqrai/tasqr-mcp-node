@@ -94,18 +94,34 @@ function errorLabel(err) {
   return typeof code === 'string' && /^[A-Z0-9_]+$/.test(code) ? code : (err?.name ?? 'Error');
 }
 
-/** A `fetch` that reads each POST reply in full before the SDK sees it. */
-export async function resilientFetch(url, init) {
+/**
+ * A `fetch` that reads each POST reply in full before the SDK sees it.
+ *
+ * `inFlight` maps each request id to its AbortController. The SDK gives up on a call by
+ * sending `notifications/cancelled` and leaves its connection open, which would keep the
+ * process alive for minutes, so that notice also ends the fetch.
+ */
+export async function resilientFetch(url, init, inFlight = new Map()) {
   if (init?.method !== 'POST') return fetch(url, init);
   const message = parse(init.body);
-  if (message?.method === undefined || message.id === undefined) return notify(url, init);
+  if (message?.method === undefined || message.id === undefined) {
+    if (message?.method === 'notifications/cancelled') {
+      inFlight.get(message.params?.requestId)?.abort();
+    }
+    return notify(url, init);
+  }
 
+  const abort = new AbortController();
+  const signal = init.signal ? AbortSignal.any([init.signal, abort.signal]) : abort.signal;
+  inFlight.set(message.id, abort);
   let response, body;
   try {
-    [response, body] = await fetchAndRead(url, init);
+    [response, body] = await fetchAndRead(url, { ...init, signal });
   } catch (err) {
     if (init.signal?.aborted) throw err;
     throw new LostReplyError(errorLabel(err));
+  } finally {
+    inFlight.delete(message.id);
   }
   if (LOST_STATUSES.has(response.status)) throw new LostReplyError(`HTTP ${response.status}`);
   if (
@@ -141,8 +157,9 @@ async function notify(url, init) {
 }
 
 export function makeTransport(apiKey, url) {
+  const inFlight = new Map();
   return new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${apiKey}` } },
-    fetch: resilientFetch,
+    fetch: (input, init) => resilientFetch(input, init, inFlight),
   });
 }
