@@ -154,10 +154,13 @@ describe('startup', () => {
   const LOST =
     /^tasqr-mcp: could not reach the Tasqr server \([\w ]+\)\. Check your connection and try again\.\n$/;
   const REFUSED = /^tasqr-mcp: the Tasqr server refused the connection \(HTTP 403\)\.\n$/;
+  const BAD_KEY =
+    /^tasqr-mcp: the Tasqr server refused the connection \(HTTP 401\)\. Your API key may be invalid or revoked\.\n$/;
   for (const [mode, message] of [
     ['reset', LOST],
     ['status:503', LOST],
     ['status:403', REFUSED],
+    ['status:401', BAD_KEY],
   ]) {
     // Through the real entry point, so an unused transport cannot pass.
     test(`a failed initialize (${mode}) prints one plain message`, async (t) => {

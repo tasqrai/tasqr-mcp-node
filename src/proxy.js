@@ -36,7 +36,10 @@ export async function runProxy(apiKey) {
   } catch (err) {
     const status = httpStatus(err);
     if (status) {
-      throw new Error(`the Tasqr server refused the connection (${status}).`, { cause: err });
+      const hint = err.code === 401 ? ' Your API key may be invalid or revoked.' : '';
+      throw new Error(`the Tasqr server refused the connection (${status}).${hint}`, {
+        cause: err,
+      });
     }
     const label = lostReply(err);
     if (!label) throw err;
