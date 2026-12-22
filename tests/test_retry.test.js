@@ -21,6 +21,8 @@ const NOT_CREATES = [
   ['update_tasks', { updates: [{ task_id: ID_A, priority: 1 }] }],
   ['claim_next_task', {}],
   ['submit_feedback', { message: 'hi' }],
+  // Looks like a create, but the server may not recognize a repeat of it.
+  ['other_tool', { tasks: [{ task_id: ID_A }] }],
 ];
 const newCrypto = () => new ClientCrypto(randomBytes(32), 'org-retry');
 const noWait = (_ms, signal) => signal?.throwIfAborted();
@@ -237,6 +239,18 @@ describe('retry over a real socket', () => {
     assert.equal(result.isError, true);
   });
 
+  test('byok replies are decrypted', async (t) => {
+    const crypto = newCrypto();
+    const tasks = [{ task_id: ID_A, title: 'secret' }];
+    const { tasks: sealed } = crypto.encryptArgs('create_tasks', { tasks });
+    const server = await flakyServer(t, [], {
+      answer: () => ({ content: [{ type: 'text', text: JSON.stringify({ tasks: sealed }) }] }),
+    });
+    const host = await proxied(t, server, { crypto });
+    const result = await host.callTool({ name: 'get_tasks', arguments: { task_ids: [ID_A] } });
+    assert.deepEqual(JSON.parse(texts(result)), { tasks });
+  });
+
   test('two creates at once each get their own reply', async (t) => {
     const server = await flakyServer(t, ['reset']);
     const host = await proxied(t, server);
@@ -288,6 +302,41 @@ describe('the budget, on a fake clock', () => {
       assert.ok(clock - 100_000 <= 55_000);
     });
   }
+
+  test('no attempt starts with under five seconds left', async (t) => {
+    t.mock.method(Math, 'random', () => 0.5);
+    let clock = 0;
+    let sent = 0;
+    await callWithRetry(
+      async () => {
+        // Leaves 5.5 s after the second attempt, and 3.5 s after the wait that follows.
+        clock += [32_000, 17_000][sent++];
+        throw new LostReplyError('timeout');
+      },
+      args,
+      { now: () => clock, sleep: async (ms) => void (clock += ms) },
+    );
+    assert.equal(sent, 2);
+  });
+
+  test('the proxy passes each attempt its time limit', async (t) => {
+    const limits = [];
+    const upstream = {
+      getInstructions: () => undefined,
+      callTool: async (_params, _schema, { timeout }) => {
+        limits.push(timeout);
+        throw new LostReplyError('timeout');
+      },
+    };
+    const [hostSide, proxySide] = InMemoryTransport.createLinkedPair();
+    const host = new Client({ name: 'host', version: '0' });
+    const retry = { now: () => 0, sleep: noWait };
+    await buildServer(upstream, [], null, retry).connect(proxySide);
+    await host.connect(hostSide);
+    t.after(() => host.close());
+    await create(host, [{ title: 'a' }]);
+    assert.deepEqual(limits, [32_000, 32_000, 32_000]);
+  });
 
   test('waits are jittered around half a second, then two', async () => {
     const waits = [];

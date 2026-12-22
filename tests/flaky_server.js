@@ -17,6 +17,7 @@ export const LOSSY = [
   'short_sse',
   'short_sse_by_one',
   'short_wrong_type',
+  'short_other_id',
   'bad_gzip',
   'status:500',
   'status:502',
@@ -91,6 +92,11 @@ export async function flakyServer(
       send(status, JSON.stringify({ message: SECRET_BODY }));
       return void res.end();
     }
+    if (mode === 'rpc_error') {
+      const error = { code: -32602, message: 'bad params' };
+      send(200, JSON.stringify({ jsonrpc: '2.0', id: msg.id, error }));
+      return void res.end();
+    }
     if (mode === 'cut_refusal') {
       send(403, SECRET_BODY, { length: 1000 });
       return void setTimeout(() => res.socket?.destroy(), 5);
@@ -106,6 +112,7 @@ export async function flakyServer(
     const type = 'text/event-stream';
     const drop = () => setTimeout(() => res.socket?.destroy(), 5);
     if (mode === 'ok') send(200, reply);
+    else if (mode === 'ok_batch') send(200, `[${reply}]`);
     else if (mode === 'ok_sse') send(200, sse, { type });
     else if (mode === 'reset') return void res.socket.destroy();
     else if (mode === 'truncated_json') {
@@ -120,6 +127,8 @@ export async function flakyServer(
     else if (mode === 'short_sse_by_one') send(200, sse.slice(0, -1), { type });
     // Complete, but labeled as something the SDK will not read.
     else if (mode === 'short_wrong_type') send(200, reply, { type: SECRET_BODY });
+    // Complete, but the answer to some other request.
+    else if (mode === 'short_other_id') send(200, reply.replace(`"id":${msg.id}`, '"id":999'));
     else if (mode === 'bad_gzip') send(200, 'not gzip at all', { 'content-encoding': 'gzip' });
     else throw new Error(`unknown mode ${mode}`);
     res.end();

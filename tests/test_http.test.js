@@ -61,7 +61,7 @@ describe('a lost reply', () => {
 });
 
 describe('what is not a lost reply', () => {
-  for (const mode of ['ok', 'ok_sse']) {
+  for (const mode of ['ok', 'ok_sse', 'ok_batch']) {
     test(`${mode} is untouched`, async (t) => {
       const upstream = await connect(t, await flakyServer(t, [mode]));
       const result = await upstream.callTool({
@@ -72,6 +72,14 @@ describe('what is not a lost reply', () => {
     });
   }
 
+  test('a JSON-RPC error keeps its code and text', async (t) => {
+    const upstream = await connect(t, await flakyServer(t, ['rpc_error']));
+    const err = await failure(upstream.callTool(CREATE));
+    assert.equal(lostReply(err), null);
+    assert.equal(err.code, -32602);
+    assert.match(err.message, /bad params/);
+  });
+
   test('a refusal whose body is cut off is still a refusal', async (t) => {
     const upstream = await connect(t, await flakyServer(t, ['cut_refusal']));
     const err = await failure(upstream.callTool(CREATE));
@@ -79,7 +87,7 @@ describe('what is not a lost reply', () => {
     assert.equal(httpStatus(err), 'HTTP 403');
   });
 
-  for (const status of [302, 400, 401, 403, 404, 429]) {
+  for (const status of [302, 304, 400, 401, 403, 404, 429]) {
     test(`a ${status} is a refusal`, async (t) => {
       const upstream = await connect(t, await flakyServer(t, [`status:${status}`]));
       const err = await failure(upstream.callTool(CREATE));
@@ -121,6 +129,14 @@ describe('other traffic', () => {
       assert.ok(!(await upstream.callTool(CREATE)).isError);
     });
   }
+
+  test('a notification that hangs is given up on', { timeout: 10_000 }, async (t) => {
+    const server = await flakyServer(t, [], {
+      methodModes: { 'notifications/initialized': 'hang' },
+    });
+    const upstream = await connect(t, server);
+    assert.ok(!(await upstream.callTool(CREATE)).isError);
+  });
 
   test('GET is not buffered', async (t) => {
     // A GET stream stays open for the life of the session; reading it first would hang.
