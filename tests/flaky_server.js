@@ -15,6 +15,8 @@ export const LOSSY = [
   'truncated_sse',
   'short_json',
   'short_sse',
+  'short_sse_by_one',
+  'short_wrong_type',
   'bad_gzip',
   'status:500',
   'status:502',
@@ -109,6 +111,10 @@ export async function flakyServer(
       return void drop();
     } else if (mode === 'short_json') send(200, reply.slice(0, -10));
     else if (mode === 'short_sse') send(200, sse.slice(0, -12), { type });
+    // The final line feed is missing, so the SDK's parser never delivers the event.
+    else if (mode === 'short_sse_by_one') send(200, sse.slice(0, -1), { type });
+    // Complete, but labeled as something the SDK will not read.
+    else if (mode === 'short_wrong_type') send(200, reply, { type: SECRET_BODY });
     else if (mode === 'bad_gzip') send(200, 'not gzip at all', { 'content-encoding': 'gzip' });
     else throw new Error(`unknown mode ${mode}`);
     res.end();

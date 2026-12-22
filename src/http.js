@@ -8,7 +8,11 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import {
+  ErrorCode,
+  isJSONRPCErrorResponse,
+  isJSONRPCResultResponse,
+} from '@modelcontextprotocol/sdk/types.js';
 
 // 500 is here because it can follow a completed write.
 const LOST_STATUSES = new Set([500, 502, 503, 504]);
@@ -54,13 +58,19 @@ function parse(text) {
   }
 }
 
-// Whether a reply holds the complete JSON-RPC response to request `id`. A body can be
-// cut short and still close cleanly, which HTTP reports as success.
+// Whether a reply holds the complete JSON-RPC response to request `id`, in a form the SDK
+// will deliver: one it drops is noticed only at the timeout. A body can be cut short and
+// still close cleanly, which HTTP reports as success.
 function answers(text, contentType, id) {
-  let messages;
-  if (contentType?.toLowerCase().startsWith('text/event-stream')) {
-    // An event counts only once its blank line has arrived.
-    const events = text.replace(/\r\n?/g, '\n').split('\n\n').slice(0, -1);
+  const type = contentType?.split(';')[0].trim().toLowerCase();
+  let messages = [];
+  if (type === 'text/event-stream') {
+    // An event counts only once its blank line has arrived. A final `\r` may be half of a
+    // `\r\n`, so it ends nothing.
+    const events = text
+      .replace(/\r\n|\r(?!$)/g, '\n')
+      .split('\n\n')
+      .slice(0, -1);
     messages = events.map((event) =>
       parse(
         event
@@ -70,10 +80,12 @@ function answers(text, contentType, id) {
           .join('\n'),
       ),
     );
-  } else {
-    messages = [parse(text)];
+  } else if (type === 'application/json') {
+    messages = [parse(text)].flat();
   }
-  return messages.some((m) => m?.id === id && ('result' in m || 'error' in m));
+  return messages.some(
+    (m) => m?.id === id && (isJSONRPCResultResponse(m) || isJSONRPCErrorResponse(m)),
+  );
 }
 
 // The class or code of a failed fetch: `ECONNRESET`, `Z_DATA_ERROR`, `TypeError`.
