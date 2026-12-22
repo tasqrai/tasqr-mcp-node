@@ -62,7 +62,14 @@ describe('what is not a lost reply', () => {
     });
   }
 
-  for (const status of [400, 401, 403, 404, 429]) {
+  test('a refusal whose body is cut off is still a refusal', async (t) => {
+    const upstream = await connect(t, await flakyServer(t, ['cut_refusal']));
+    const err = await failure(upstream.callTool(CREATE));
+    assert.equal(lostReply(err), null);
+    assert.equal(httpStatus(err), 'HTTP 403');
+  });
+
+  for (const status of [302, 400, 401, 403, 404, 429]) {
     test(`a ${status} is a refusal`, async (t) => {
       const upstream = await connect(t, await flakyServer(t, [`status:${status}`]));
       const err = await failure(upstream.callTool(CREATE));
@@ -118,9 +125,16 @@ describe('other traffic', () => {
 
 describe('startup', () => {
   const bin = fileURLToPath(new URL('../bin/tasqr-mcp.js', import.meta.url));
-  for (const mode of ['reset', 'status:503']) {
+  const LOST =
+    /^tasqr-mcp: could not reach the Tasqr server \([\w ]+\)\. Check your connection and try again\.\n$/;
+  const REFUSED = /^tasqr-mcp: the Tasqr server refused the connection \(HTTP 403\)\.\n$/;
+  for (const [mode, message] of [
+    ['reset', LOST],
+    ['status:503', LOST],
+    ['status:403', REFUSED],
+  ]) {
     // Through the real entry point, so an unused transport cannot pass.
-    test(`a lost initialize (${mode}) prints one plain message`, async (t) => {
+    test(`a failed initialize (${mode}) prints one plain message`, async (t) => {
       const server = await flakyServer(t, [], { methodModes: { initialize: mode } });
       const home = tempHome(t);
       writeCredentials(home, { api_key: KEY });
@@ -132,10 +146,7 @@ describe('startup', () => {
       child.stderr.on('data', (chunk) => (stderr += chunk));
       const code = await new Promise((resolve) => child.on('close', resolve));
       assert.equal(code, 1);
-      assert.match(
-        stderr,
-        /^tasqr-mcp: could not reach the Tasqr server \([\w ]+\)\. Check your connection and try again\.\n$/,
-      );
+      assert.match(stderr, message);
       assert.ok(!stderr.includes(KEY) && !stderr.includes(server.url));
     });
   }

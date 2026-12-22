@@ -90,6 +90,10 @@ export async function flakyServer(
       send(status, JSON.stringify({ message: SECRET_BODY }));
       return void res.end();
     }
+    if (mode === 'cut_refusal') {
+      send(403, SECRET_BODY, { length: 1000 });
+      return void setTimeout(() => res.socket?.destroy(), 5);
+    }
     const result =
       msg.id === undefined
         ? {}

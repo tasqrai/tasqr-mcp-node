@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readConfig } from './credentials.js';
 import { ClientCrypto, ClientCryptoError, ENCRYPT_LIST_TOOLS } from './crypto.js';
-import { lostReply, makeTransport } from './http.js';
+import { httpStatus, lostReply, makeTransport } from './http.js';
 import { callOnce, callWithRetry, createIds, errorResult } from './retry.js';
 
 // Single source of truth for the version (bin/tasqr-mcp.js reads it the same way);
@@ -34,6 +34,10 @@ export async function runProxy(apiKey) {
     await upstream.connect(makeTransport(apiKey, mcpUrl()));
     tools = await listAllTools(upstream);
   } catch (err) {
+    const status = httpStatus(err);
+    if (status) {
+      throw new Error(`the Tasqr server refused the connection (${status}).`, { cause: err });
+    }
     const label = lostReply(err);
     if (!label) throw err;
     throw new Error(

@@ -47,7 +47,7 @@ export function lostReply(err) {
 
 /** `HTTP <status>` if the server refused the request with that status, else null. */
 export function httpStatus(err) {
-  return err instanceof StreamableHTTPError && err.code >= 400 ? `HTTP ${err.code}` : null;
+  return err instanceof StreamableHTTPError && err.code >= 300 ? `HTTP ${err.code}` : null;
 }
 
 function parse(text) {
@@ -119,7 +119,9 @@ export async function resilientFetch(url, init) {
 
 async function fetchAndRead(url, init) {
   const response = await fetch(url, init);
-  return [response, await response.arrayBuffer()];
+  const body = response.arrayBuffer();
+  // The status alone decides an error, so a refusal cut off partway is still a refusal.
+  return [response, await (response.ok ? body : body.catch(() => null))];
 }
 
 function rebuild({ status, statusText, headers }, body) {
