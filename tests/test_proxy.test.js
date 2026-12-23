@@ -128,9 +128,10 @@ describe('proxy tool interception', () => {
   });
 
   test('status priority assignee tags not encrypted', () => {
-    const args = crypto.encryptArgs('create_tasks', {
-      tasks: [
+    const args = crypto.encryptArgs('update_tasks', {
+      updates: [
         {
+          task_id: '33333333-3333-4333-8333-333333333333',
           title: 't',
           description: 'd',
           status: 'pending',
@@ -140,7 +141,7 @@ describe('proxy tool interception', () => {
         },
       ],
     });
-    const item = args.tasks[0];
+    const item = args.updates[0];
     assert.equal(item.status, 'pending');
     assert.equal(item.priority, 2);
     assert.equal(item.assignee, 'alice@example.com');

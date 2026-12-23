@@ -12,6 +12,87 @@ export const ENCRYPT_LIST_TOOLS = {
   update_tasks: ['updates', ['title', 'description', 'metadata', 'output', 'note']],
 };
 
+// The fields of an ENCRYPT_LIST_TOOLS item that go to the server as they are. The
+// server needs each to store, route or count the work. An item key in neither this
+// list nor the tool's encrypt list is refused, never sent (it could be anything,
+// a typo of 'description' included).
+export const PLAIN_ITEM_FIELDS = {
+  create_tasks: ['task_id', 'ref', 'parent_task_id', 'assignee', 'priority', 'tags', 'blocked_by'],
+  update_tasks: [
+    'task_id',
+    'status',
+    'assignee',
+    'priority',
+    'tags',
+    'blocked_by',
+    'cost',
+    'agent_id',
+  ],
+};
+
+// Every other tool an encrypting proxy will send, with the only arguments each may
+// carry, all sent as they are: ids, filters, and tag, team and member settings the
+// server has to read. A tool in no table is refused, so a tool the server adds stays
+// unusable for encrypted orgs until a release says how to send it. That is the
+// point: before 0.1.6 such a tool's arguments went out in plain text.
+export const PLAIN_TOOLS = {
+  get_tasks: ['task_ids'],
+  list_tasks: [
+    'assignee',
+    'cursor',
+    'full',
+    'limit',
+    'parent_task_id',
+    'priority_max',
+    'status',
+    'tags',
+  ],
+  claim_next_task: ['include_context', 'lease_seconds', 'tags'],
+  get_quota: [],
+  get_insights: [],
+  list_runbooks: [],
+  get_standup: ['cadence', 'period', 'scope'],
+  list_tags: [],
+  create_tags: ['tags'],
+  update_tags: ['tags'],
+  delete_tags: ['names'],
+  list_teams: [],
+  get_team: ['name'],
+  create_team: ['description', 'idp_only', 'name', 'tags'],
+  update_team: ['description', 'idp_only', 'name', 'tags'],
+  delete_team: ['name'],
+  add_team_member: ['email', 'team'],
+  remove_team_member: ['email', 'team'],
+  list_members: [],
+  update_member: ['email', 'profile_tags', 'role', 'seated'],
+  get_profile: [],
+  get_org_dek: [],
+  put_org_dek: ['kms_key_id', 'wrapped_dek'],
+  update_profile: ['profile_tags'],
+  submit_feedback: ['message', 'type'],
+};
+
+// Tools refused outright for an encrypted org: each sends task text (a search query,
+// a goal) that would leave unencrypted, and the server can't use it for such an org.
+export const REFUSED_TOOLS = ['plan_tasks', 'search_tasks'];
+
+// Names from the caller, bounded and escaped before they go into an error: an agent
+// reads it. Never a value.
+function names(keys) {
+  const shown = keys.slice(0, 5).map((k) => JSON.stringify(String(k).slice(0, 64)));
+  const more = keys.length > 5 ? ` and ${keys.length - 5} more` : '';
+  return shown.join(', ') + more;
+}
+
+function unknownKeys(obj, allowed) {
+  return Object.keys(obj)
+    .filter((k) => !allowed.includes(k))
+    .sort();
+}
+
+const UPDATE_HINT =
+  'Your organization encrypts task text on this machine, so tasqr-mcp sends only what it knows how to protect. If Tasqr has added it, update tasqr-mcp.';
+
 // Tools whose responses need decryption. get_tasks and list_tasks both return a
 // {tasks:[...]} envelope, handled by the tasks-list branch in decryptResult (which
 // also covers history notes and dependency titles).
@@ -150,7 +231,11 @@ export class ClientCrypto {
   }
 
   /**
-   * Return a copy of args with sensitive fields encrypted.
+   * Return a copy of args with sensitive fields encrypted, or refuse the call.
+   *
+   * Fails closed: only the tools, arguments and item fields in the tables above are
+   * sent. Anything else throws ClientCryptoError naming it (never its value), and the
+   * proxy sends nothing.
    *
    * create_tasks items get a client-minted task_id (canonical UUID) if they don't
    * already carry one — the id must exist at encrypt time for the AAD to bind it,
@@ -158,8 +243,40 @@ export class ClientCrypto {
    * update_tasks items bind to the task_id they already carry.
    */
   encryptArgs(toolName, args) {
-    if (!(toolName in ENCRYPT_LIST_TOOLS)) return args;
+    if (args == null || typeof args !== 'object' || Array.isArray(args)) {
+      throw new ClientCryptoError('Tool arguments must be an object.');
+    }
+    if (REFUSED_TOOLS.includes(toolName)) {
+      throw new ClientCryptoError(
+        `${toolName} isn't available with client-side encryption: it would send task ` +
+          'text to Tasqr unencrypted.',
+      );
+    }
+    if (Object.hasOwn(PLAIN_TOOLS, toolName)) {
+      const extra = unknownKeys(args, PLAIN_TOOLS[toolName]);
+      if (extra.length) {
+        throw new ClientCryptoError(
+          `${toolName}: refused unknown argument${extra.length > 1 ? 's' : ''} ` +
+            `${names(extra)}. Nothing was sent. ${UPDATE_HINT}`,
+        );
+      }
+      return args;
+    }
+    if (!Object.hasOwn(ENCRYPT_LIST_TOOLS, toolName)) {
+      throw new ClientCryptoError(
+        `Refused the tool ${names([toolName])}: tasqr-mcp doesn't know it. Nothing was ` +
+          `sent. ${UPDATE_HINT}`,
+      );
+    }
     const [listKey, fields] = ENCRYPT_LIST_TOOLS[toolName];
+    const extraArgs = unknownKeys(args, [listKey]);
+    if (extraArgs.length) {
+      throw new ClientCryptoError(
+        `${toolName}: refused unknown argument${extraArgs.length > 1 ? 's' : ''} ` +
+          `${names(extraArgs)} beside '${listKey}'. Nothing was sent. ${UPDATE_HINT}`,
+      );
+    }
+    const allowedItemKeys = [...fields, ...PLAIN_ITEM_FIELDS[toolName]];
     const items = args[listKey];
     // Refused, never passed through: anything this loop cannot read would leave the
     // machine unencrypted.
@@ -173,7 +290,8 @@ export class ClientCrypto {
         throw new ClientCryptoError(`${listKey}[${i}] must be an object.`);
       }
       item = { ...item };
-      // Not in the encrypt list for a create, and the server ignores them.
+      // Not in the encrypt list for a create, and the server ignores them. Checked
+      // before the allow list below for the clearer message.
       if (toolName === 'create_tasks') {
         for (const field of ['output', 'note']) {
           if (item[field] != null) {
@@ -191,6 +309,14 @@ export class ClientCrypto {
         if (value != null && (typeof value !== 'object' || Array.isArray(value))) {
           throw new ClientCryptoError(`${listKey}[${i}]: '${field}' must be an object`);
         }
+      }
+      const unknown = unknownKeys(item, allowedItemKeys);
+      if (unknown.length) {
+        throw new ClientCryptoError(
+          `${listKey}[${i}]: refused unknown field${unknown.length > 1 ? 's' : ''} ` +
+            `${names(unknown)}. Nothing was sent. Fields: ${[...allowedItemKeys].sort().join(', ')}. ` +
+            UPDATE_HINT,
+        );
       }
       if (toolName === 'create_tasks' && !item.task_id) {
         item.task_id = randomUUID();
