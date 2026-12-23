@@ -77,11 +77,102 @@ export const PLAIN_TOOLS = {
 export const REFUSED_TOOLS = ['plan_tasks', 'search_tasks'];
 
 // Names from the caller, bounded and escaped before they go into an error: an agent
-// reads it. Never a value.
+// reads it. Never a value. Byte-identical to the Python port's json.dumps: 64 code
+// points, then everything outside ASCII as \uXXXX (bidi overrides and zero-width
+// characters included).
 function names(keys) {
-  const shown = keys.slice(0, 5).map((k) => JSON.stringify(String(k).slice(0, 64)));
+  const show = (k) =>
+    JSON.stringify([...String(k)].slice(0, 64).join('')).replace(
+      /[^\x00-\x7f]/g,
+      (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
+    );
+  const shown = keys.slice(0, 5).map(show);
   const more = keys.length > 5 ? ` and ${keys.length - 5} more` : '';
   return shown.join(', ') + more;
+}
+
+// The readable item fields carry ids, enums, numbers and short names, never text, so
+// a value of the wrong shape is refused here, before the server would refuse it
+// having already received it: an agent that puts text in the wrong field must not
+// have it sent readable. These mirror the server's own checks (task_write_field_error,
+// plan_task_batch, task_cost.normalize_cost), only the shapes.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const STATUSES = [
+  'pending',
+  'in_progress',
+  'blocked',
+  'paused',
+  'completed',
+  'failed',
+  'canceled',
+  'feedback',
+];
+const COST_KEYS = ['amount', 'currency', 'estimated', 'tokens', 'session_ids'];
+const TOKEN_KEYS = ['input', 'output', 'cache_write', 'cache_read'];
+const MODEL_RE = /^[A-Za-z0-9._:/@[\]-]{1,128}$/;
+const SESSION_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isStrings = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const isInt = (v) => Number.isInteger(v);
+
+function costShapeError(cost) {
+  if (!isObject(cost)) return "'cost' must be an object";
+  if (unknownKeys(cost, COST_KEYS).length) return `'cost' takes only ${COST_KEYS.join(', ')}`;
+  if ('amount' in cost && typeof cost.amount !== 'number') return "'cost.amount' must be a number";
+  if (
+    'currency' in cost &&
+    !(typeof cost.currency === 'string' && /^[A-Za-z]{3}$/.test(cost.currency))
+  ) {
+    return "'cost.currency' must be a three-letter code";
+  }
+  if ('estimated' in cost && typeof cost.estimated !== 'boolean') {
+    return "'cost.estimated' must be true or false";
+  }
+  if ('tokens' in cost) {
+    const ok =
+      isObject(cost.tokens) &&
+      Object.entries(cost.tokens).every(
+        ([model, counts]) =>
+          MODEL_RE.test(model) &&
+          isObject(counts) &&
+          !unknownKeys(counts, TOKEN_KEYS).length &&
+          Object.values(counts).every(isInt),
+      );
+    if (!ok) return "'cost.tokens' must map model names to whole-number token counts";
+  }
+  if ('session_ids' in cost) {
+    if (!isStrings(cost.session_ids) || !cost.session_ids.every((x) => SESSION_RE.test(x))) {
+      return "'cost.session_ids' must be a list of session ids";
+    }
+  }
+  return null;
+}
+
+function readableShapeError(field, value) {
+  if (value == null) return null;
+  switch (field) {
+    case 'task_id':
+    case 'parent_task_id':
+      return typeof value === 'string' && UUID_RE.test(value)
+        ? null
+        : `'${field}' must be a canonical lowercase UUID`;
+    case 'tags':
+    case 'blocked_by':
+      return isStrings(value) ? null : `'${field}' must be a list of strings`;
+    case 'priority':
+      return isInt(value) ? null : "'priority' must be a whole number";
+    case 'status':
+      return STATUSES.includes(value) ? null : `'status' must be one of ${STATUSES.join(', ')}`;
+    case 'ref':
+    case 'assignee':
+    case 'agent_id':
+      return typeof value === 'string' ? null : `'${field}' must be a string`;
+    case 'cost':
+      return costShapeError(value);
+    default:
+      return null;
+  }
 }
 
 function unknownKeys(obj, allowed) {
@@ -260,6 +351,12 @@ export class ClientCrypto {
             `${names(extra)}. Nothing was sent. ${UPDATE_HINT}`,
         );
       }
+      if (toolName === 'get_tasks' && args.task_ids != null && !isStrings(args.task_ids)) {
+        throw new ClientCryptoError(
+          "get_tasks: 'task_ids' must be a list of strings. It would be sent unencrypted, so " +
+            'nothing was sent.',
+        );
+      }
       return args;
     }
     if (!Object.hasOwn(ENCRYPT_LIST_TOOLS, toolName)) {
@@ -301,14 +398,10 @@ export class ClientCrypto {
           }
         }
       }
-      // The server rejects a non-object metadata/output, but it only ever sees our
-      // ciphertext marker (always an object), so for a BYOK org the check has to
-      // happen here or a string is silently accepted.
-      for (const field of ['metadata', 'output']) {
-        const value = fields.includes(field) ? item[field] : undefined;
-        if (value != null && (typeof value !== 'object' || Array.isArray(value))) {
-          throw new ClientCryptoError(`${listKey}[${i}]: '${field}' must be an object`);
-        }
+      // A create the server ignores unknown keys on, so one set to null carries
+      // nothing and is dropped rather than refused (an update refuses it either way).
+      if (toolName === 'create_tasks') {
+        for (const k of unknownKeys(item, allowedItemKeys)) if (item[k] == null) delete item[k];
       }
       const unknown = unknownKeys(item, allowedItemKeys);
       if (unknown.length) {
@@ -317,6 +410,23 @@ export class ClientCrypto {
             `${names(unknown)}. Nothing was sent. Fields: ${[...allowedItemKeys].sort().join(', ')}. ` +
             UPDATE_HINT,
         );
+      }
+      for (const field of PLAIN_ITEM_FIELDS[toolName]) {
+        const err = readableShapeError(field, item[field]);
+        if (err) {
+          throw new ClientCryptoError(
+            `${listKey}[${i}]: ${err}. It would be sent unencrypted, so nothing was sent.`,
+          );
+        }
+      }
+      // The server rejects a non-object metadata/output, but it only ever sees our
+      // ciphertext marker (always an object), so for a BYOK org the check has to
+      // happen here or a string is silently accepted.
+      for (const field of ['metadata', 'output']) {
+        const value = fields.includes(field) ? item[field] : undefined;
+        if (value != null && (typeof value !== 'object' || Array.isArray(value))) {
+          throw new ClientCryptoError(`${listKey}[${i}]: '${field}' must be an object`);
+        }
       }
       if (toolName === 'create_tasks' && !item.task_id) {
         item.task_id = randomUUID();

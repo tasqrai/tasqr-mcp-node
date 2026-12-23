@@ -126,8 +126,12 @@ export function buildServer(upstream, tools, crypto, retry = {}) {
 
   server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     const { name } = req.params;
+    // An encrypting proxy forwards the name and the arguments it checked, nothing else
+    // from the host's request (the Python port never forwards more). Without crypto
+    // the request goes on as it came.
+    const params = crypto ? { name } : req.params;
     const call = (args, options) =>
-      upstream.callTool({ ...req.params, arguments: args }, undefined, { ...options, signal });
+      upstream.callTool({ ...params, arguments: args }, undefined, { ...options, signal });
     try {
       let args = prepareArgs(name, req.params.arguments ?? {});
       if (crypto) args = crypto.encryptArgs(name, args);

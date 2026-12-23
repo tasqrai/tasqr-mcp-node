@@ -96,6 +96,86 @@ describe('unknown item fields are refused', () => {
   });
 });
 
+describe('readable fields of the wrong shape are refused', () => {
+  const cases = [
+    ['create_tasks', { tags: { note: SECRET } }, /'tags' must be a list of strings/],
+    ['create_tasks', { blocked_by: [{ note: SECRET }] }, /'blocked_by' must be a list/],
+    ['create_tasks', { task_id: SECRET }, /'task_id' must be a canonical lowercase UUID/],
+    ['create_tasks', { parent_task_id: SECRET }, /'parent_task_id' must be a canonical/],
+    ['create_tasks', { priority: SECRET }, /'priority' must be a whole number/],
+    ['create_tasks', { assignee: { note: SECRET } }, /'assignee' must be a string/],
+    ['update_tasks', { status: SECRET }, /'status' must be one of/],
+    ['update_tasks', { cost: { note: SECRET } }, /'cost' takes only/],
+    ['update_tasks', { cost: { amount: 1, currency: SECRET } }, /three-letter/],
+    ['update_tasks', { cost: { session_ids: [SECRET] } }, /session ids/],
+    ['update_tasks', { cost: { tokens: { [SECRET]: { input: 1 } } } }, /model names/],
+    ['update_tasks', { agent_id: [SECRET] }, /'agent_id' must be a string/],
+  ];
+  for (const [tool, extra, pattern] of cases) {
+    test(`${tool} ${Object.keys(extra)[0]}`, () => {
+      const item =
+        tool === 'create_tasks'
+          ? { title: 't', description: 'd', ...extra }
+          : { task_id: TID, ...extra };
+      const listKey = tool === 'create_tasks' ? 'tasks' : 'updates';
+      refuses(() => crypto().encryptArgs(tool, { [listKey]: [item] }), pattern);
+    });
+  }
+
+  test('get_tasks ids that are not strings', () => {
+    refuses(
+      () => crypto().encryptArgs('get_tasks', { task_ids: [{ note: SECRET }] }),
+      /'task_ids' must be a list of strings/,
+    );
+  });
+
+  test('a real cost goes readable', () => {
+    const cost = {
+      amount: 1.25,
+      currency: 'USD',
+      estimated: false,
+      tokens: { 'claude-x': { input: 10, output: 2 } },
+      session_ids: ['s-1'],
+    };
+    const [sent] = crypto().encryptArgs('update_tasks', {
+      updates: [{ task_id: TID, cost }],
+    }).updates;
+    assert.deepEqual(sent.cost, cost);
+  });
+});
+
+describe('names in errors', () => {
+  test('a key outside ASCII is escaped, like the Python port', () => {
+    assert.throws(
+      () => crypto().encryptArgs('update_tasks', { updates: [{ task_id: TID, 'a\u202eb😀': 1 }] }),
+      (e) => e.message.includes('"a\\u202eb\\ud83d\\ude00"'),
+    );
+  });
+
+  test('__proto__ as an argument or an item key is refused', () => {
+    const arg = JSON.parse(`{"tasks": [], "__proto__": {"x": "${SECRET}"}}`);
+    refuses(() => crypto().encryptArgs('create_tasks', arg), /"__proto__"/);
+    const item = JSON.parse(`{"task_id": "${TID}", "__proto__": {"x": "${SECRET}"}}`);
+    refuses(() => crypto().encryptArgs('update_tasks', { updates: [item] }), /"__proto__"/);
+  });
+});
+
+describe('null on a create', () => {
+  test('an unknown key set to null is dropped, not sent and not refused', () => {
+    const [sent] = crypto().encryptArgs('create_tasks', {
+      tasks: [{ title: 't', description: 'd', output: null, note: null, cost: null, status: null }],
+    }).tasks;
+    for (const k of ['output', 'note', 'cost', 'status']) assert.ok(!(k in sent), k);
+  });
+
+  test('on an update it is still refused', () => {
+    refuses(
+      () => crypto().encryptArgs('update_tasks', { updates: [{ task_id: TID, summary: null }] }),
+      /"summary"/,
+    );
+  });
+});
+
 describe('unknown arguments are refused', () => {
   test('beside tasks', () => {
     refuses(
@@ -159,7 +239,7 @@ describe('tools outside the tables are refused', () => {
 describe('what is meant to go readable still does', () => {
   test('every readable tool with all its arguments', () => {
     for (const [tool, allowed] of Object.entries(PLAIN_TOOLS)) {
-      const args = Object.fromEntries(allowed.map((k) => [k, 'v']));
+      const args = Object.fromEntries(allowed.map((k) => [k, k === 'task_ids' ? [TID] : 'v']));
       assert.deepEqual(crypto().encryptArgs(tool, args), args, tool);
       assert.deepEqual(crypto().encryptArgs(tool, {}), {}, tool);
     }
@@ -244,6 +324,16 @@ describe('through the proxy, a refusal sends nothing', () => {
       assert.ok(!result.isError, name);
     }
     assert.equal(sent.length, REFUSED.length);
+  });
+
+  test('only the name and arguments are forwarded', async (t) => {
+    const { client, sent } = await host(t, crypto());
+    await client.callTool({
+      name: 'get_quota',
+      arguments: {},
+      _meta: { progressToken: 'p1', note: SECRET },
+    });
+    assert.deepEqual(Object.keys(sent[0]).sort(), ['arguments', 'name']);
   });
 
   test('an allowed call still goes, encrypted', async (t) => {
