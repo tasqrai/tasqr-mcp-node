@@ -32,6 +32,13 @@ describe('crypto tool tables match the cross-repo fixture', () => {
     assert.deepEqual(actual, fixture.encrypt_list_tools);
   });
 
+  test('PLAIN_ITEM_FIELDS, PLAIN_TOOLS and REFUSED_TOOLS pin what goes readable', async () => {
+    const { PLAIN_ITEM_FIELDS, PLAIN_TOOLS, REFUSED_TOOLS } = await import('../src/crypto.js');
+    assert.deepEqual(PLAIN_ITEM_FIELDS, fixture.plain_item_fields);
+    assert.deepEqual(PLAIN_TOOLS, fixture.plain_tools);
+    assert.deepEqual(REFUSED_TOOLS, fixture.refused_tools);
+  });
+
   test('DECRYPT_TOOLS and TASK_DEC_FIELDS pin the exact names', async () => {
     const { DECRYPT_TOOLS, TASK_DEC_FIELDS } = await import('../src/crypto.js');
     assert.deepEqual([...DECRYPT_TOOLS].sort(), fixture.decrypt_tools);

@@ -169,10 +169,10 @@ describe('crypto correctness', () => {
     process.env.TASQR_LOG = join(tmpdir(), `test-passthrough-${Date.now()}.log`);
     const c = await makeCrypto();
     const args = {
-      tasks: [{ title: 't', status: 'pending', priority: 2, assignee: 'a@b.com', tags: ['x'] }],
+      updates: [{ task_id: TID, status: 'pending', priority: 2, assignee: 'a@b.com', tags: ['x'] }],
     };
-    const result = c.encryptArgs('create_tasks', args);
-    const item = result.tasks[0];
+    const result = c.encryptArgs('update_tasks', args);
+    const item = result.updates[0];
     assert.equal(item.status, 'pending');
     assert.equal(item.priority, 2);
     assert.equal(item.assignee, 'a@b.com');

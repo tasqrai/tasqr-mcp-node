@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 const DEK = randomBytes(32);
 const ORG = 'org-proxy-test';
+const T1 = '11111111-1111-4111-8111-111111111111';
 
 function makeResult(data) {
   return { content: [{ type: 'text', text: JSON.stringify(data) }] };
@@ -43,7 +44,7 @@ describe('proxy tool interception', () => {
 
   test('update_tasks encrypts output and note', () => {
     const args = crypto.encryptArgs('update_tasks', {
-      updates: [{ task_id: 't1', output: { r: 'done' }, note: 'All done' }],
+      updates: [{ task_id: T1, output: { r: 'done' }, note: 'All done' }],
     });
     const item = args.updates[0];
     assert.ok(JSON.parse(item.note)['__tasqr_enc__']);
@@ -52,10 +53,10 @@ describe('proxy tool interception', () => {
   });
 
   test('get_tasks decrypts response', () => {
-    const encTitle = crypto._encryptStr('secret task title', 't1', 'title');
+    const encTitle = crypto._encryptStr('secret task title', T1, 'title');
     // Real server returns {"tasks": [...], "count": N, "not_found": [...]}
     const task = {
-      task_id: 't1',
+      task_id: T1,
       title: encTitle,
       description: 'plain',
       metadata: null,
@@ -91,13 +92,13 @@ describe('proxy tool interception', () => {
   test('output dict roundtrip via encrypt/decrypt', () => {
     const outputData = { result: 'done', score: 42, nested: { key: 'val' } };
     const args = crypto.encryptArgs('update_tasks', {
-      updates: [{ task_id: 't1', output: outputData }],
+      updates: [{ task_id: T1, output: outputData }],
     });
     const item = args.updates[0];
     // encrypted output should be an object marker
     assert.ok(typeof item.output === 'object' && '__tasqr_enc__' in item.output);
     // decrypt via _decryptTask (AAD rebuilt from the task's own id)
-    const task = { task_id: 't1', output: item.output };
+    const task = { task_id: T1, output: item.output };
     const decrypted = crypto._decryptTask(task);
     assert.deepEqual(decrypted.output, outputData);
   });
@@ -128,9 +129,10 @@ describe('proxy tool interception', () => {
   });
 
   test('status priority assignee tags not encrypted', () => {
-    const args = crypto.encryptArgs('create_tasks', {
-      tasks: [
+    const args = crypto.encryptArgs('update_tasks', {
+      updates: [
         {
+          task_id: '33333333-3333-4333-8333-333333333333',
           title: 't',
           description: 'd',
           status: 'pending',
@@ -140,7 +142,7 @@ describe('proxy tool interception', () => {
         },
       ],
     });
-    const item = args.tasks[0];
+    const item = args.updates[0];
     assert.equal(item.status, 'pending');
     assert.equal(item.priority, 2);
     assert.equal(item.assignee, 'alice@example.com');
