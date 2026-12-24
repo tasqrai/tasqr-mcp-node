@@ -83,7 +83,7 @@ export const REFUSED_TOOLS = ['plan_tasks', 'search_tasks'];
 function names(keys) {
   const show = (k) =>
     JSON.stringify([...String(k)].slice(0, 64).join('')).replace(
-      /[^\x00-\x7f]/g,
+      /[\u0080-\uffff]/g,
       (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
     );
   const shown = keys.slice(0, 5).map(show);
