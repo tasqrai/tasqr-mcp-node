@@ -51,7 +51,7 @@ export const PLAIN_TOOLS = {
   get_quota: [],
   get_insights: [],
   list_runbooks: ['tags'],
-  get_runbook: ['name', 'version'],
+  get_runbook: ['name', 'suggestion_id', 'version'],
   delete_runbook: ['base_version', 'name'],
   get_standup: ['cadence', 'period', 'scope'],
   list_tags: [],
@@ -76,9 +76,16 @@ export const PLAIN_TOOLS = {
 
 // Tools refused outright for an encrypted org: each sends text that would leave
 // unencrypted. search_tasks and plan_tasks carry task text (a query, a goal) the
-// server can't use for such an org. create_runbook and update_runbook carry a
-// runbook's topic and body: read-only runbooks for now, until bodies are encrypted.
-export const REFUSED_TOOLS = ['create_runbook', 'plan_tasks', 'search_tasks', 'update_runbook'];
+// server can't use for such an org. create_runbook, update_runbook and
+// suggest_runbook_change carry a runbook's topic and body: read-only runbooks for
+// now, until bodies are encrypted.
+export const REFUSED_TOOLS = [
+  'create_runbook',
+  'plan_tasks',
+  'search_tasks',
+  'suggest_runbook_change',
+  'update_runbook',
+];
 
 // Names from the caller, bounded and escaped before they go into an error: an agent
 // reads it. Never a value. Byte-identical to the Python port's json.dumps: 64 code
