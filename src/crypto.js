@@ -50,7 +50,9 @@ export const PLAIN_TOOLS = {
   claim_next_task: ['include_context', 'lease_seconds', 'tags'],
   get_quota: [],
   get_insights: [],
-  list_runbooks: [],
+  list_runbooks: ['tags'],
+  get_runbook: ['name', 'version'],
+  delete_runbook: ['base_version', 'name'],
   get_standup: ['cadence', 'period', 'scope'],
   list_tags: [],
   create_tags: ['tags'],
@@ -72,9 +74,11 @@ export const PLAIN_TOOLS = {
   submit_feedback: ['message', 'type'],
 };
 
-// Tools refused outright for an encrypted org: each sends task text (a search query,
-// a goal) that would leave unencrypted, and the server can't use it for such an org.
-export const REFUSED_TOOLS = ['plan_tasks', 'search_tasks'];
+// Tools refused outright for an encrypted org: each sends text that would leave
+// unencrypted. search_tasks and plan_tasks carry task text (a query, a goal) the
+// server can't use for such an org. create_runbook and update_runbook carry a
+// runbook's topic and body: read-only runbooks for now, until bodies are encrypted.
+export const REFUSED_TOOLS = ['create_runbook', 'plan_tasks', 'search_tasks', 'update_runbook'];
 
 // Names from the caller, bounded and escaped before they go into an error: an agent
 // reads it. Never a value. Byte-identical to the Python port's json.dumps: 64 code
@@ -339,8 +343,8 @@ export class ClientCrypto {
     }
     if (REFUSED_TOOLS.includes(toolName)) {
       throw new ClientCryptoError(
-        `${toolName} isn't available with client-side encryption: it would send task ` +
-          'text to Tasqr unencrypted.',
+        `${toolName} isn't available with client-side encryption: it would send text ` +
+          'to Tasqr unencrypted.',
       );
     }
     if (Object.hasOwn(PLAIN_TOOLS, toolName)) {
