@@ -17,13 +17,23 @@ export const ENCRYPT_LIST_TOOLS = {
 // list nor the tool's encrypt list is refused, never sent (it could be anything,
 // a typo of 'description' included).
 export const PLAIN_ITEM_FIELDS = {
-  create_tasks: ['task_id', 'ref', 'parent_task_id', 'assignee', 'priority', 'tags', 'blocked_by'],
+  create_tasks: [
+    'task_id',
+    'ref',
+    'parent_task_id',
+    'assignee',
+    'priority',
+    'tags',
+    'project',
+    'blocked_by',
+  ],
   update_tasks: [
     'task_id',
     'status',
     'assignee',
     'priority',
     'tags',
+    'project',
     'blocked_by',
     'cost',
     'agent_id',
@@ -44,16 +54,18 @@ export const PLAIN_TOOLS = {
     'limit',
     'parent_task_id',
     'priority_max',
+    'project',
     'status',
     'tags',
   ],
-  claim_next_task: ['include_context', 'lease_seconds', 'tags'],
+  claim_next_task: ['include_context', 'lease_seconds', 'project', 'tags'],
   get_quota: [],
   get_insights: [],
   list_runbooks: ['tags'],
   get_runbook: ['name', 'suggestion_id', 'version'],
   delete_runbook: ['base_version', 'name'],
   get_standup: ['cadence', 'period', 'scope'],
+  list_projects: ['include_archived'],
   list_tags: [],
   create_tags: ['tags'],
   update_tags: ['tags'],
@@ -176,6 +188,7 @@ function readableShapeError(field, value) {
     case 'status':
       return STATUSES.includes(value) ? null : `'status' must be one of ${STATUSES.join(', ')}`;
     case 'ref':
+    case 'project':
     case 'assignee':
     case 'agent_id':
       return typeof value === 'string' ? null : `'${field}' must be a string`;

@@ -104,6 +104,8 @@ describe('readable fields of the wrong shape are refused', () => {
     ['create_tasks', { parent_task_id: SECRET }, /'parent_task_id' must be a canonical/],
     ['create_tasks', { priority: SECRET }, /'priority' must be a whole number/],
     ['create_tasks', { assignee: { note: SECRET } }, /'assignee' must be a string/],
+    ['create_tasks', { project: { note: SECRET } }, /'project' must be a string/],
+    ['update_tasks', { project: [SECRET] }, /'project' must be a string/],
     ['update_tasks', { status: SECRET }, /'status' must be one of/],
     ['update_tasks', { cost: { note: SECRET } }, /'cost' takes only/],
     ['update_tasks', { cost: { amount: 1, currency: SECRET } }, /three-letter/],
@@ -253,18 +255,39 @@ describe('what is meant to go readable still does', () => {
       assignee: 'self',
       priority: 2,
       tags: ['x'],
+      project: 'apollo',
       blocked_by: ['ref:b'],
       title: SECRET,
       description: SECRET,
       metadata: { k: SECRET },
     };
     const [sent] = crypto().encryptArgs('create_tasks', { tasks: [item] }).tasks;
-    for (const k of ['task_id', 'ref', 'parent_task_id', 'assignee', 'priority', 'tags']) {
+    for (const k of [
+      'task_id',
+      'ref',
+      'parent_task_id',
+      'assignee',
+      'priority',
+      'tags',
+      'project',
+    ]) {
       assert.deepEqual(sent[k], item[k], k);
     }
     assert.deepEqual(sent.blocked_by, ['ref:b']);
     for (const k of ['title', 'description', 'metadata']) assert.ok(isEncMarker(sent[k]), k);
     assert.ok(!JSON.stringify(sent).includes(SECRET));
+  });
+
+  test('a project on an update goes readable, and an empty one too (it clears it)', () => {
+    const [moved, cleared] = crypto().encryptArgs('update_tasks', {
+      updates: [
+        { task_id: TID, project: 'apollo', note: SECRET },
+        { task_id: TID, project: '' },
+      ],
+    }).updates;
+    assert.equal(moved.project, 'apollo');
+    assert.ok(isEncMarker(moved.note));
+    assert.equal(cleared.project, '');
   });
 
   test('cost and agent_id on an update go readable', () => {
